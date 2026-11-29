@@ -194,7 +194,8 @@ func columnDictionary(columns []map[string]any) string {
 		}
 		return strings.NewReplacer("\\", "\\\\", "|", "\\|").Replace(strings.Join(strings.Fields(fmt.Sprint(v)), " "))
 	}
-	rows := []string{"| Column | Type | Nullable | Comment |", "| --- | --- | --- | --- |"}
+	rows := make([]string, 0, 2+len(columns))
+	rows = append(rows, "| Column | Type | Nullable | Comment |", "| --- | --- | --- | --- |")
 	for _, c := range columns {
 		rows = append(rows, fmt.Sprintf("| %s | %s | %s | %s |", cell(c["name"]), cell(c["dataType"]), cell(c["nullable"]), cell(c["comment"])))
 	}
