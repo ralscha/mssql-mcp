@@ -187,7 +187,22 @@ type TableInput struct {
 	Table string `json:"table" jsonschema:"Table name as table or schema.table."`
 }
 
+func columnDictionary(columns []map[string]any) string {
+	cell := func(v any) string {
+		if v == nil {
+			return ""
+		}
+		return strings.NewReplacer("\\", "\\\\", "|", "\\|").Replace(strings.Join(strings.Fields(fmt.Sprint(v)), " "))
+	}
+	rows := []string{"| Column | Type | Nullable | Comment |", "| --- | --- | --- | --- |"}
+	for _, c := range columns {
+		rows = append(rows, fmt.Sprintf("| %s | %s | %s | %s |", cell(c["name"]), cell(c["dataType"]), cell(c["nullable"]), cell(c["comment"])))
+	}
+	return strings.Join(rows, "\n")
+}
+
 type DescribeTableOutput struct {
+	Dictionary  string           `json:"dictionary" jsonschema:"Markdown column data dictionary including comments"`
 	Columns     []map[string]any `json:"columns"`
 	PrimaryKeys []map[string]any `json:"primaryKeys"`
 	ForeignKeys []map[string]any `json:"foreignKeys"`
@@ -213,8 +228,10 @@ SELECT c.name AS [name],
        c.scale,
        c.is_nullable AS [nullable],
        c.is_identity AS [identity],
-       dc.definition AS [default]
+       dc.definition AS [default],
+       CONVERT(nvarchar(max), ep.value) AS [comment]
 FROM sys.columns c
+LEFT JOIN sys.extended_properties ep ON ep.class=1 AND ep.major_id=c.object_id AND ep.minor_id=c.column_id AND ep.name=N'MS_Description'
 JOIN sys.types t ON c.user_type_id = t.user_type_id
 LEFT JOIN sys.types st ON c.system_type_id = st.user_type_id
 JOIN sys.tables tb ON c.object_id = tb.object_id
@@ -265,13 +282,14 @@ WHERE s.name = COALESCE(NULLIF(@p1, ''), SCHEMA_NAME(), 'dbo')
   AND t.name = @p2
   AND i.name IS NOT NULL
 ORDER BY i.name, ic.is_included_column, ic.key_ordinal, ic.index_column_id`, schema, table)
-	return nil, DescribeTableOutput{Columns: columns, PrimaryKeys: pks, ForeignKeys: fks, Indexes: indexes}, err
+	return nil, DescribeTableOutput{Dictionary: columnDictionary(columns), Columns: columns, PrimaryKeys: pks, ForeignKeys: fks, Indexes: indexes}, err
 }
 
 type ListTableInput struct {
-	Schema string `json:"schema,omitempty" jsonschema:"Exact schema name filter."`
-	Filter string `json:"filter,omitempty" jsonschema:"Name pattern; * is supported as a wildcard."`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum results; defaults to 200 and is capped at 1000."`
+	WithoutPrimaryKey bool   `json:"without_primary_key,omitempty" jsonschema:"Only return tables without a primary key."`
+	Schema            string `json:"schema,omitempty" jsonschema:"Exact schema name filter."`
+	Filter            string `json:"filter,omitempty" jsonschema:"Name pattern; * is supported as a wildcard."`
+	Limit             int    `json:"limit,omitempty" jsonschema:"Maximum results; defaults to 200 and is capped at 1000."`
 }
 
 func (r *Registry) listTable(ctx context.Context, _ *mcp.CallToolRequest, in ListTableInput) (*mcp.CallToolResult, RowsOutput, error) {
@@ -284,8 +302,10 @@ FROM sys.tables tb
 JOIN sys.schemas s ON tb.schema_id = s.schema_id
 WHERE (@p1 = '' OR s.name = @p1)
   AND (@p2 = '' OR tb.name LIKE @p2 ESCAPE '\')
+  AND (@p4=0 OR NOT EXISTS (
+    SELECT 1 FROM sys.key_constraints pk WHERE pk.parent_object_id=tb.object_id AND pk.type='PK'))
 ORDER BY s.name, tb.name
-OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY`, in.Schema, patternOrEmpty(in.Filter), limit)
+OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY`, in.Schema, patternOrEmpty(in.Filter), limit, in.WithoutPrimaryKey)
 	return nil, RowsOutput{Rows: rows}, err
 }
 
